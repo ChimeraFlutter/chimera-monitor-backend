@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "monitor-golang-runner": {
+      "command": "python3.14",
+      "args": ["/Users/mac/trans/repos/chimera-monitor-backend/scripts/iterm2_monitor_golang_runner.py", "--mcp"]
+    }
+  }
+}
