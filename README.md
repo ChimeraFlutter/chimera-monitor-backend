@@ -1,8 +1,49 @@
 # Chimera Monitor Backend
 
- chimera-monitor-backend 是一个用于 POS 监控系统的双模式 Golang 后端：
+chimera-monitor-backend 是一个用于 POS 监控系统的双模式 Golang 后端：
 - **独立模式**: 作为独立服务器运行，通过 WebSocket 与 Flutter 通信（开发调试用）
 - **FFI 模式**: 编译为动态库嵌入 Flutter（生产环境用）
+
+## 最新特性 (MVP7)
+
+✅ **Web 前端已嵌入** - 监控界面直接内置于 Golang 二进制中
+✅ **零部署** - 无需额外部署前端，浏览器直接访问即可
+✅ **跨平台** - 支持 macOS/Windows/Linux，前端自动适配
+
+## 使用方式
+
+### 1. Flutter 启动监控服务
+
+在 Flutter 代码中调用 FFI 启动监控服务：
+
+```dart
+import 'package:pos_monitor/pos_monitor.dart';
+
+// 初始化监控
+await Monitor.initialize(Config(
+  mode: MonitorMode.websocket,
+  serverHost: 'localhost',
+  serverPort: 32230,
+  mcpPort: 32231,
+  apiKey: 'your-api-key',
+));
+
+// 启动服务
+await Monitor.start();
+```
+
+### 2. 浏览器访问监控页面
+
+服务启动后，在浏览器中打开：
+```
+http://localhost:32230/monitor
+```
+
+即可看到完整的监控界面，包括：
+- 实时 CPU/内存/网络图表
+- 进程状态监控
+- 慢请求分析
+- 诊断报告生成
 
 ## 项目结构
 
@@ -16,12 +57,22 @@ chimera-monitor-backend/
 │   ├── database.go          # SQLite 数据库管理（按天分库）
 │   └── log_writer.go        # JSON Lines 日志写入（带缓冲）
 ├── http/                     # HTTP/WebSocket 服务器
-│   └── server.go            # Gin + WebSocket 实现
+│   ├── server.go            # Gin + WebSocket 实现
+│   └── frontend.go          # 嵌入式前端服务
+├── mcp/                      # MCP 服务器
+│   ├── server.go            # JSON-RPC 2.0 服务
+│   └── methods.go           # MCP 方法实现
 ├── ffi/                      # FFI 接口层
 │   └── ffi.go               # C 共享库导出函数
+├── native/windows/           # 原生系统调用
+│   ├── process_windows.go   # 进程监控
+│   ├── sysmon_windows.go    # 系统指标
+│   ├── disk_windows.go      # 磁盘信息
+│   └── network_*.go         # 网络延迟
 ├── scripts/                  # 构建脚本
-│   └── build.py             # Python 跨平台构建脚本
-├── build/                    # 构建输出目录（自动生成）
+│   ├── build.py             # Python 跨平台构建脚本
+│   └── test_mvp7.py         # MVP7 验收测试
+├── http/dist/                # 嵌入式前端资源（构建产物）
 ├── go.mod                    # Go 模块定义
 └── README.md                 # 本文档
 ```
@@ -55,18 +106,6 @@ python scripts/build.py standalone
 python scripts/build.py ffi-macos
 ```
 
-#### 构建 Windows FFI DLL
-
-```bash
-python scripts/build.py ffi-windows
-```
-
-#### 构建 Linux FFI 共享库
-
-```bash
-python scripts/build.py ffi-linux
-```
-
 ### 3. 运行独立服务器
 
 ```bash
@@ -74,6 +113,7 @@ python scripts/build.py ffi-linux
   -http-port 32230 \
   -mcp-port 32231 \
   -data-dir /path/to/data \
+  -api-key your-secret-key \
   -standalone
 ```
 
@@ -81,153 +121,62 @@ python scripts/build.py ffi-linux
 - `-http-port`: HTTP 和 WebSocket 服务端口（默认：32230）
 - `-mcp-port`: MCP 服务器端口（默认：32231）
 - `-data-dir`: 数据存储目录（必需）
+- `-api-key`: MCP API 密钥（必需）
 - `-standalone`: 以独立模式运行（不加则为 FFI 模式）
 
-### 4. 测试连接
+### 4. 访问监控页面
 
-```bash
-# 健康检查
-curl http://localhost:32230/health
-
-# WebSocket 连接（需要 wscat 或类似工具）
-wscat -c ws://localhost:32230/ws
+打开浏览器访问：
 ```
+http://localhost:32230/monitor
+```
+
+默认登录账号：
+- 用户名：`admin`
+- 密码：`chimera2025`
 
 ## API 接口
 
 ### HTTP API
 
-#### 1. 开始 Trace
+完整的 HTTP API 文档请参考 [API_DOCS.md](docs/API_DOCS.md)
+
+### MCP Server (Model Context Protocol)
+
+MCP 服务器提供 AI 辅助调试功能，支持 JSON-RPC 2.0 协议：
+
+**认证方式**
+- Header: `X-API-Key: your-api-key`
+- 或: `Authorization: Bearer your-api-key`
+
+**MCP 方法**
+
+| 方法 | 描述 | 参数 |
+|------|------|------|
+| `get_metrics` | 获取系统实时指标 | - |
+| `get_process_list` | 获取监控进程列表 | - |
+| `get_slow_requests` | 获取慢请求 TOP 排行 | `threshold`, `limit` |
+| `get_alerts` | 获取告警列表 | `status` (active/resolved/all) |
+| `generate_report` | 生成 Markdown 诊断报告 | `date` (YYYY-MM-DD) |
+| `query_traces` | 查询链路追踪 | `callId`, `traceType`, `limit` |
+
+**调用示例**
+
 ```bash
-POST /api/trace/start
-Content-Type: application/json
+# 获取方法列表
+curl http://localhost:32231/methods -H "X-API-Key: your-key"
 
-{
-  "traceType": "open_table",
-  "metadata": {"tableNo": "A01"}
-}
+# 调用 get_metrics
+curl -X POST http://localhost:32231/invoke \
+  -H "X-API-Key: your-key" \
+  -H "Content-Type: application/json" \
+  -d '{"method":"get_metrics","id":1}'
 
-Response:
-{
-  "traceId": "trace_1710316800000"
-}
-```
-
-#### 2. 开始 Span
-```bash
-POST /api/span/start
-Content-Type: application/json
-
-{
-  "traceId": "trace_1710316800000",
-  "spanName": "POST /api/openTable",
-  "parentSpanId": ""
-}
-
-Response:
-{
-  "spanId": "span_1710316800000"
-}
-```
-
-#### 3. 结束 Span
-```bash
-POST /api/span/end
-Content-Type: application/json
-
-{
-  "traceId": "trace_1710316800000",
-  "spanId": "span_1710316800000"
-}
-```
-
-#### 4. 结束 Trace
-```bash
-POST /api/trace/end
-Content-Type: application/json
-
-{
-  "traceId": "trace_1710316800000"
-}
-```
-
-#### 5. 记录网络请求
-```bash
-POST /api/network/track
-Content-Type: application/json
-
-{
-  "callId": "123456",
-  "url": "ws://localhost:32230/h5",
-  "method": "WebSocket",
-  "startTime": 1710316800000,
-  "endTime": 1710316800150,
-  "statusCode": 200,
-  "errorMessage": null
-}
-```
-
-### WebSocket API
-
-连接到 `ws://localhost:32230/ws`，发送 JSON 消息：
-
-```json
-{
-  "requestId": "unique_id_123",
-  "method": "startTrace",
-  "params": {
-    "traceType": "open_table",
-    "metadata": {"tableNo": "A01"}
-  }
-}
-```
-
-**支持的方法：**
-- `init`: 初始化配置
-- `startTrace`: 开始 Trace
-- `startSpan`: 开始 Span
-- `endSpan`: 结束 Span
-- `endTrace`: 结束 Trace
-- `trackNetwork`: 记录网络请求
-- `shutdown`: 关闭连接
-
-## FFI 接口
-
-### C 头文件示例
-
-编译 FFI 库后会生成 `.h` 头文件：
-
-```c
-// libchimera_monitor.h
-typedef int GoInt;
-typedef char* GoString;
-
-GoInt Init(GoString configJson);
-GoString StartTrace(GoString traceType, GoString metadataJson);
-GoString StartSpan(GoString traceId, GoString spanName, GoString parentSpanId);
-void EndSpan(GoString traceId, GoString spanId);
-void EndTrace(GoString traceId);
-void TrackNetwork(GoString recordJson);
-void Shutdown();
-```
-
-### Dart FFI 调用示例
-
-```dart
-import 'dart:ffi';
-
-final lib = DynamicLibrary.open('libchimera_monitor.dylib');
-
-final init = lib.lookupFunction<Int32 Function(Pointer<Utf8>), int Function(String)>('Init');
-final startTrace = lib.lookupFunction<Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Utf8>), 
-    Pointer<Utf8> Function(String, String)>('StartTrace');
-
-// 初始化
-final config = '{"storeId":"1","posCode":"POS001",...}';
-init(config.toNativeUtf8());
-
-// 开始 Trace
-final traceId = startTrace('open_table'.toNativeUtf8(), '{}'.toNativeUtf8());
+# 生成报告
+curl -X POST http://localhost:32231/invoke \
+  -H "X-API-Key: your-key" \
+  -H "Content-Type: application/json" \
+  -d '{"method":"generate_report","params":{"date":"2026-03-15"},"id":1}'
 ```
 
 ## 数据存储
@@ -249,33 +198,6 @@ final traceId = startTrace('open_table'.toNativeUtf8(), '{}'.toNativeUtf8());
     └── monitor_YYYYMMDD.db-wal    # SQLite 预写日志
 ```
 
-### 数据库表结构
-
-#### 当天库 (monitor_YYYYMMDD.db)
-
-- `traces`: Trace 记录
-- `spans`: Span 记录
-- `network_records`: 网络请求记录
-- `metrics_live`: 实时 CPU/内存指标（5 分钟保留）
-- `network_live`: 实时网络延迟（5 分钟保留）
-- `process_live`: 进程监控（5 分钟保留）
-- `disk_snapshot`: 磁盘快照
-
-#### 主库 (main.db)
-
-- `business_hourly`: 业务小时聚合
-- `daily_summary`: 每日统计汇总
-- `disk_daily`: 磁盘历史趋势
-- `alerts`: 告警记录
-
-### 日志格式（JSON Lines）
-
-```jsonl
-{"type":"trace_start","timestamp":1710316800000,"traceId":"trace_xxx","traceType":"open_table","metadata":{"tableNo":"A01"}}
-{"type":"span_start","timestamp":1710316800010,"traceId":"trace_xxx","spanId":"span_xxx","spanName":"POST /api/openTable"}
-{"type":"network","timestamp":1710316800150,"callId":"123456","url":"ws://localhost:32230/h5","duration":150,"statusCode":200}
-```
-
 ## 双模式架构
 
 ### 独立模式（开发调试）
@@ -292,7 +214,7 @@ Flutter App <--WebSocket--> Golang Server (独立进程)
 
 **启动命令：**
 ```bash
-go run cmd/main.go -data-dir ./data -standalone
+go run cmd/main.go -data-dir ./data -standalone -api-key your-key
 ```
 
 ### FFI 模式（生产环境）
@@ -311,16 +233,21 @@ Flutter App <--FFI--> libchimera_monitor.dylib
 python scripts/build.py ffi-macos
 ```
 
-## MCP 服务器（Model Context Protocol）
+## 验收测试
 
-MCP 服务器提供 AI 辅助调试功能：
+MVP7 包含完整的验收测试套件：
 
-- 启动/停止/重启服务器
-- 查看实时日志
-- 搜索日志文件
-- Hot reload（开发模式）
+```bash
+# 运行 MVP7 验收测试（19 个测试用例）
+python3 scripts/test_mvp7.py
 
-**端口：** 32231
+# 指定端口和 API Key
+python3 scripts/test_mvp7.py --http-port 32230 --mcp-port 32231 --api-key your-key
+```
+
+测试覆盖：
+- ✅ HTTP API 端点（10 项）
+- ✅ MCP Server 方法（9 项）
 
 ## 开发工具
 
@@ -331,7 +258,7 @@ MCP 服务器提供 AI 辅助调试功能：
 go install github.com/cosmtrek/air@latest
 ```
 
-创建 `.air.tomv` 配置文件，然后运行：
+创建 `.air.toml` 配置文件，然后运行：
 ```bash
 air
 ```

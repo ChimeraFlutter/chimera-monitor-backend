@@ -480,9 +480,9 @@ func createAlert(level, alertType, message string, value float64, threshold floa
 	
 	if !exists {
 		mainDB.Exec(`
-			INSERT INTO alerts (timestamp, level, type, message, value, threshold, resolved)
-			VALUES (?, ?, ?, ?, ?, ?, FALSE)
-		`, ts, level, alertType, message, value, threshold)
+			INSERT INTO alerts (timestamp, level, type, message, value, threshold, resolved, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, 0, ?)
+		`, ts, level, alertType, message, value, threshold, ts)
 		
 		// WebSocket 推送新告警
 		wsManager.BroadcastAlert(Alert{

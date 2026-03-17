@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"flag"
 	"fmt"
 	"os"
@@ -10,6 +9,7 @@ import (
 
 	"chimera-monitor-backend/core"
 	"chimera-monitor-backend/http"
+	"chimera-monitor-backend/mcp"
 	"chimera-monitor-backend/storage"
 )
 
@@ -17,6 +17,7 @@ var (
 	httpPort    = flag.Int("http-port", 32230, "HTTP server port")
 	mcpPort     = flag.Int("mcp-port", 32231, "MCP server port")
 	dataDir     = flag.String("data-dir", "", "Data directory path")
+	apiKey      = flag.String("api-key", "", "MCP API Key for authentication")
 	standalone  = flag.Bool("standalone", false, "Run in standalone mode (not FFI)")
 )
 
@@ -83,7 +84,15 @@ func main() {
 	// Start MCP server if in standalone mode
 	if *standalone {
 		go func() {
-			if err := startMCPServer(*mcpPort); err != nil {
+			mcpAPIKey := *apiKey
+			if mcpAPIKey == "" {
+				mcpAPIKey = "chimera-monitor-default-key"
+			}
+			cfg := mcp.MCPConfig{
+				Port:   *mcpPort,
+				APIKey: mcpAPIKey,
+			}
+			if err := mcp.StartServer(cfg); err != nil {
 				fmt.Printf("❌ MCP server failed: %v\n", err)
 			}
 		}()
@@ -103,10 +112,4 @@ func main() {
 	fmt.Println("✅ Shutdown complete")
 }
 
-// startMCPServer starts the MCP (Model Context Protocol) server
-func startMCPServer(port int) error {
-	// TODO: Implement MCP server
-	fmt.Printf("MCP server listening on port %d\n", port)
-	<-context.Background().Done()
-	return nil
-}
+
